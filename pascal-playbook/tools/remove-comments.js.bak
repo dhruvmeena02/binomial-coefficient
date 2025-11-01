@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+// Tool: remove-comments.js
+// Recursively removes comments from code files using the 'strip-comments' package.
+// It writes a .bak backup for each file before overwriting.
+
+const fs = require('fs');
+const path = require('path');
+const strip = require('strip-comments');
+
+const ROOT = path.resolve(__dirname, '..');
+const EXTS = ['.ts', '.tsx', '.js', '.jsx', '.css', '.scss', '.html'];
+const IGNORE_DIRS = ['node_modules', '.git', 'dist', 'build', 'out'];
+
+let modified = [];
+let errors = [];
+
+function shouldProcess(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  return EXTS.includes(ext);
+}
+
+function walk(dir) {
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    try {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (IGNORE_DIRS.includes(entry.name)) continue;
+        walk(full);
+      } else if (entry.isFile()) {
+        if (shouldProcess(full)) processFile(full);
+      }
+    } catch (e) {
+      errors.push({ where: dir, error: String(e) });
+    }
+  }
+}
+
+function processFile(file) {
+  try {
+    const content = fs.readFileSync(file, 'utf8');
+    // skip empty files
+    if (!content) return;
+
+    const ext = path.extname(file).toLowerCase();
+    // Determine language for strip-comments (css/html/js)
+    let res;
+    if (ext === '.css' || ext === '.scss') {
+      res = strip(content, { language: 'css' });
+    } else if (ext === '.html') {
+      res = strip.html(content);
+    } else {
+      // ts, tsx, js, jsx
+      // strip-comments can detect but use js for these
+      res = strip(content, { language: 'js' });
+    }
+
+    if (res !== content) {
+      // backup
+      fs.writeFileSync(file + '.bak', content, 'utf8');
+      fs.writeFileSync(file, res, 'utf8');
+      modified.push(file);
+      console.log('Stripped comments:', file);
+    }
+  } catch (e) {
+    errors.push({ file, error: String(e) });
+  }
+}
+
+console.log('Starting comment removal from:', ROOT);
+walk(ROOT);
+console.log('\nDone. Files modified:', modified.length);
+if (modified.length > 0) console.log(modified.join('\n'));
+if (errors.length > 0) {
+  console.error('\nErrors:', errors.length);
+  console.error(JSON.stringify(errors, null, 2));
+  process.exitCode = 2;
+} else {
+  process.exitCode = 0;
+}
